@@ -104,7 +104,44 @@ public class GrepperController {
 
     private void processMatches(GrepResults grepResults, Pattern pattern, byte[] content, boolean isRequest) {
         final Matcher respMatcher = pattern.matcher(new String(content));
-        while (respMatcher.find() && !Thread.currentThread().isInterrupted()) {
+
+        // ReDoS protection: Generous limits for pentesting scenarios
+        // Pentesters may have complex legitimate searches on large responses
+        final long REGEX_TIMEOUT_MS = 60000; // 60 seconds - enough for complex legitimate searches
+        final long startTime = System.currentTimeMillis();
+        int matchCount = 0;
+        final int MAX_MATCHES = 1000000; // 1 million matches - very generous for legitimate use
+
+        long lastWarningTime = startTime;
+        final long WARNING_INTERVAL_MS = 10000; // Warn every 10 seconds if still processing
+
+        while (!Thread.currentThread().isInterrupted()) {
+            // Check timeout to prevent extreme ReDoS attacks (but allow reasonable complex searches)
+            long elapsed = System.currentTimeMillis() - startTime;
+            if (elapsed > REGEX_TIMEOUT_MS) {
+                System.err.println(String.format("Regex matching exceeded timeout (%d seconds). Processed %d matches. Consider simplifying your regex pattern.",
+                    REGEX_TIMEOUT_MS / 1000, matchCount));
+                break;
+            }
+
+            // Periodic warning for long-running searches (helps user know it's still working)
+            if (elapsed - lastWarningTime > WARNING_INTERVAL_MS && matchCount > 1000) {
+                System.err.println(String.format("Regex search still processing... %d matches found so far (%.1f seconds elapsed)",
+                    matchCount, elapsed / 1000.0));
+                lastWarningTime = elapsed;
+            }
+
+            // Check match limit (very generous for legitimate pentesting)
+            if (matchCount >= MAX_MATCHES) {
+                System.err.println(String.format("Reached maximum match limit (%d). If you need more matches, this may indicate an overly broad regex pattern.",
+                    MAX_MATCHES));
+                break;
+            }
+
+            if (!respMatcher.find()) {
+                break;
+            }
+
             String[] groups = new String[respMatcher.groupCount() + 1];
             for (int i = 0; i < groups.length; i++) {
                 groups[i] = respMatcher.group(i);
@@ -115,6 +152,8 @@ public class GrepperController {
             } else {
                 grepResults.addResponseMatch(new GrepResults.Match(groups, false, respMatcher.start(), respMatcher.end()));
             }
+
+            matchCount++;
         }
     }
 

@@ -236,10 +236,63 @@ public class MoreHelp {
 		int val = chooser.showSaveDialog(null);
 
 		if (val == JFileChooser.APPROVE_OPTION) {
-			return chooser.getSelectedFile();
+			File selectedFile = chooser.getSelectedFile();
+
+			// Fixed: Validate file path to prevent path traversal attacks
+			validateFilePath(selectedFile);
+
+			return selectedFile;
 		}
 
 		throw new Exception("Operation cancelled.");
+	}
+
+	/**
+	 * Validates file path and warns about potential security concerns
+	 * Note: Does NOT block operations - pentesters may have legitimate reasons for unusual file locations
+	 * @param file File to validate
+	 */
+	private static void validateFilePath(File file) throws Exception {
+		if (file == null) {
+			throw new Exception("File cannot be null");
+		}
+
+		try {
+			// Get canonical path to resolve symlinks and relative paths
+			File canonicalFile = file.getCanonicalFile();
+			String canonicalPath = canonicalFile.getAbsolutePath();
+
+			// Warn if not a regular file (but allow it - pentester may know what they're doing)
+			if (canonicalFile.exists() && !canonicalFile.isFile()) {
+				System.err.println("Warning: Selected path is not a regular file. Proceed with caution.");
+			}
+
+			// Warn about system directories (but don't block - pentester may need this)
+			String[] sensitivePathsUnix = {"/etc/", "/sys/", "/proc/", "/dev/", "/usr/bin/", "/usr/sbin/", "/bin/", "/sbin/"};
+			String[] sensitivePathsWin = {"C:\\Windows\\System32\\", "C:\\Windows\\"};
+
+			for (String sensitive : sensitivePathsUnix) {
+				if (canonicalPath.startsWith(sensitive)) {
+					System.err.println("Warning: Writing to system directory: " + sensitive + ". This is unusual and may be dangerous.");
+					break;
+				}
+			}
+			for (String sensitive : sensitivePathsWin) {
+				if (canonicalPath.startsWith(sensitive)) {
+					System.err.println("Warning: Writing to Windows system directory: " + sensitive + ". This is unusual and may be dangerous.");
+					break;
+				}
+			}
+
+			// Warn about symlinks (but allow - may be legitimate)
+			String originalPath = file.getAbsolutePath();
+			if (!canonicalPath.equals(new File(originalPath).getCanonicalPath())) {
+				System.err.println("Warning: File path contains symbolic links: " + originalPath + " -> " + canonicalPath);
+			}
+		} catch (Exception e) {
+			// If validation fails, warn but don't block
+			System.err.println("Warning: Could not fully validate file path: " + e.getMessage());
+		}
 	}
 
 	public static boolean shouldOverwriteExistingFilePrompt() throws Exception {

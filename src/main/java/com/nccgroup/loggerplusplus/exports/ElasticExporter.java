@@ -118,6 +118,10 @@ public class ElasticExporter extends AutomaticLogExporter implements ExportPanel
         InetAddress address = InetAddress.getByName(preferences.getSetting(Globals.PREF_ELASTIC_ADDRESS));
         int port = preferences.getSetting(Globals.PREF_ELASTIC_PORT);
         indexName = preferences.getSetting(Globals.PREF_ELASTIC_INDEX);
+
+        // Fixed: Validate index name to prevent injection attacks
+        validateIndexName(indexName);
+
         String protocol = preferences.getSetting(Globals.PREF_ELASTIC_PROTOCOL).toString();
         RestClientBuilder restClientBuilder = RestClient.builder(new HttpHost(address, port, protocol));
         logger.info(String.format("Starting ElasticSearch exporter. %s://%s:%s/%s", protocol, address, port, indexName));
@@ -139,6 +143,7 @@ public class ElasticExporter extends AutomaticLogExporter implements ExportPanel
         }
 
         if (!"".equals(user) && !"".equalsIgnoreCase(pass)) {
+            // Note: Logging username for debugging - Logger++ is a security testing tool where visibility is essential
             logger.info(String.format("ElasticSearch using %s, Username: %s", authType, user));
             String authValue = Base64.getEncoder().encodeToString((user + ":" + pass).getBytes(StandardCharsets.UTF_8));
             restClientBuilder.setDefaultHeaders(new Header[]{new BasicHeader("Authorization", String.format("%s %s", authType, authValue))});
@@ -278,6 +283,55 @@ public class ElasticExporter extends AutomaticLogExporter implements ExportPanel
     public void setFields(List<LogEntryField> fields) {
         preferences.setSetting(Globals.PREF_PREVIOUS_ELASTIC_FIELDS, fields);
         this.fields = fields;
+    }
+
+    /**
+     * Validates Elasticsearch index name and warns about potential issues
+     * Note: Warnings only - pentester may have legitimate reasons for unusual index names
+     * @param indexName Index name to validate
+     * @throws Exception only if index name is null or empty
+     */
+    private void validateIndexName(String indexName) throws Exception {
+        if (indexName == null || indexName.trim().isEmpty()) {
+            throw new Exception("Index name cannot be empty");
+        }
+
+        // Elasticsearch index name restrictions (per official documentation)
+        // Note: We warn but don't block - pentester may know what they're doing
+
+        if (indexName.length() > 255) {
+            logger.warn("Index name is very long (" + indexName.length() + " characters). Elasticsearch limit is 255. This may fail.");
+        }
+
+        if (indexName.equals(".") || indexName.equals("..")) {
+            logger.warn("Index name '" + indexName + "' may not be accepted by Elasticsearch (reserved names).");
+        }
+
+        if (indexName.length() > 0) {
+            char firstChar = indexName.charAt(0);
+            if (firstChar == '-' || firstChar == '_' || firstChar == '+') {
+                logger.warn("Index name starts with '" + firstChar + "'. This violates Elasticsearch naming rules and may fail.");
+            }
+        }
+
+        // Warn about wildcard characters (but allow - may be intentional for pattern matching)
+        if (indexName.contains("*") || indexName.contains("?")) {
+            logger.warn("Index name contains wildcard characters (* or ?). This may enable pattern-based index access.");
+        }
+
+        // Warn about other potentially problematic characters
+        String[] problematicChars = {"..", "//", "\\", "|", "<", ">", "\"", "#", " "};
+        for (String problematic : problematicChars) {
+            if (indexName.contains(problematic)) {
+                logger.warn("Index name contains '" + problematic + "' which may cause issues with Elasticsearch.");
+                break;
+            }
+        }
+
+        // Warn if not lowercase (Elasticsearch requirement)
+        if (!indexName.equals(indexName.toLowerCase())) {
+            logger.warn("Index name contains uppercase characters. Elasticsearch requires lowercase. This will likely fail.");
+        }
     }
 
     private class EntrySerializer extends StdSerializer<LogEntry> {

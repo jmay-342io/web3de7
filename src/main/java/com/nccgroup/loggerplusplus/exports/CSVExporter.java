@@ -240,12 +240,17 @@ public class CSVExporter extends AutomaticLogExporter implements ContextMenuExpo
     private static String sanitize(String string){
         if(string == null) return null;
         if(string.length() == 0) return "";
-        char first = string.toCharArray()[0];
+
+        // Note: Only prefix with quote to prevent CSV injection when opened in Excel
+        // DO NOT modify the actual data - Logger++ must preserve exact data for evidence
+        char first = string.charAt(0);
         switch (first){
             case '=':
             case '-':
             case '+':
             case '@': {
+                // Prefix with quote - this prevents formula execution in Excel
+                // but preserves the original data for the pentester
                 return "'" + string;
             }
         }
